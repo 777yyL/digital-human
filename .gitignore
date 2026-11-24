@@ -1,0 +1,17 @@
+backend/target/
+frontend/node_modules/
+frontend/dist/
+.env
+.env.*
+!rag-service/.env.example
+__pycache__/
+.pytest_cache/
+data/
+*.log
+backend/src/main/resources/static/
+
+deployment/models/
+deployment/avatars/
+deployment/source/
+deployment/*.tar
+deployment/*.zip

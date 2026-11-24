@@ -1,0 +1,26 @@
+services:
+  db:
+    mem_limit: 192m
+    cpus: 1.0
+    pids_limit: 128
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "work_mem=2MB", "-c", "maintenance_work_mem=32MB", "-c", "max_connections=30"]
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  api:
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    environment:
+      RAG_MODEL_CONCURRENCY: "1"
+      RAG_RATE_LIMIT_PER_MINUTE: "60"
+    logging: *logging
+  worker:
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    environment:
+      RAG_MODEL_CONCURRENCY: "1"
+    logging: *logging

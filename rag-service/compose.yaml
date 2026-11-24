@@ -1,0 +1,72 @@
+name: rag-foundation
+x-service: &service
+  image: rag-foundation:local
+  build: .
+  volumes:
+    - narration:/service/narration
+  env_file: .env
+  environment: &environment
+    RAG_DATABASE_URL: postgresql://rag:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/rag
+  restart: unless-stopped
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  depends_on:
+    db:
+      condition: service_healthy
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg17-trixie
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_DB: rag
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - rag_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d rag"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    <<: *service
+    ports:
+      - "0.0.0.0:${RAG_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+  worker:
+    <<: *service
+    command: ["python", "-m", "app.worker"]
+    stop_grace_period: 75s
+  test-db:
+    image: pgvector/pgvector:0.8.7-pg17-trixie
+    profiles: [test]
+    environment:
+      POSTGRES_USER: rag_test
+      POSTGRES_DB: rag_test
+      POSTGRES_PASSWORD: local-tests-only
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag_test -d rag_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  tests:
+    image: rag-foundation:local
+    build: .
+    profiles: [test]
+    environment:
+      RAG_TEST_DATABASE_URL: postgresql://rag_test:local-tests-only@test-db:5432/rag_test
+    command: ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]
+    depends_on:
+      test-db:
+        condition: service_healthy
+volumes:
+  rag_data:
+  narration:

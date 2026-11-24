@@ -1,0 +1,72 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>数字人接口文档</title>
+<style>[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#21382e;font:16px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:28px 20px}h1{font-size:32px;margin:0}section{background:#fff;border:1px solid #cdd6cb;border-radius:12px;margin:18px 0;padding:20px}label{display:block;margin:12px 0}input,select,textarea,button{font:inherit;border:1px solid #adbaaf;border-radius:6px;padding:8px;max-width:100%}textarea,input[type=password],select{display:block;width:100%}button{background:#205542;color:white;cursor:pointer}button:disabled{opacity:.5}pre,textarea{font-family:Consolas,monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}audio{max-width:100%}a{color:#265942}h2{font-size:20px}small{display:block}</style>
+<main><h1>数字人接口文档</h1><p>在当前服务上发送真实请求。检索、问答和语音可能产生模型调用费用。</p>
+<section><label>展厅访问 Key<input id="key" type="password" autocomplete="off" placeholder="exhibition 命名空间的 Bearer Key"></label><small>Key 仅用于本页同源请求。请通过 HTTPS 或本机 SSH 隧道填写；初始化和录音下载需要 read，检索与问答需要 query，语音需要 invoke。</small></section>
+<section><label>选择接口<select id="op"></select></label><h2 id="path"></h2><p id="desc"></p><p id="fields"></p>
+<label id="payload">请求体<textarea id="body" rows="9" spellcheck="false"></textarea></label>
+<label id="fileRow" hidden>识别录音<input type="file" id="file" accept=".wav,.mp3,.webm,.m4a,.ogg,.flac,.mp4"></label>
+<label id="entryRow" hidden>条目 ID<input id="entry" placeholder="取自 entries[].id"></label>
+<label id="modelRow" hidden>模型 ID<input id="mid" list="modelList" placeholder="从模型目录复制或选择"><datalist id="modelList"></datalist></label><button id="run">发送请求</button></section><section><h2>响应</h2><p id="status" role="status">等待请求</p><audio id="audio" controls hidden></audio><pre id="out"></pre></section><a href="/docs">全部后端接口 ↗</a></main>
+<script>
+const $=id=>document.getElementById(id);
+const ops={
+ voices:['GET','/v1/models/{model_id}/voices','读取当前 TTS 音色、语速、增益、采样率及可选音色。需要 invoke 权限。','preset_voices 为系统音色，custom_voices 为供应商账户音色。将所选 id 作为 voice 传给同模型 invoke 接口。初始化中的 voice_settings 可直接读取默认配置。'],
+ catalog:['GET','/v1/models','列出已启用且配置凭据的模型。先发送本请求，调试时可选择同类型的任一模型。','需要 invoke 权限。每项返回连接信息、parameters、更新时间、is_default 和 invoke_url。LLM 还返回 system_prompt。初始化接口的 model_catalog 返回相同列表，models 按类型提供默认连接。parameters 为后台实际保存的参数。'],
+ ...Object.fromEntries(Object.entries({
+ LLM:'messages 为对话消息，可附 temperature、tools 等供应商参数。返回 choices 和供应商提供的 usage。直接调用时请在 messages 中传入需要的系统提示词。',
+ EMBEDDING:'input 为文本或文本数组；读取 data[].embedding。',
+ RERANK:'query 为问题，documents 为候选文本数组；按 results[].index 找到原文，relevance_score 为相关度。',
+ TTS:'input 为讲解文本，可按模型能力传 voice、response_format。成功时返回供应商音频字节及 Content-Type。',
+ ASR:'使用 multipart/form-data，file 为录音，其他表单字段按供应商要求填写。响应为 JSON，通常读取 text。'
+ }).map(([kind,detail])=>[kind,['POST','/v1/models/{model_id}/invoke',kind+' · '+detail,'使用 invoke 权限。沿用已保存的模型参数，同名请求字段优先。同步返回；错误体为 {error}，401/403 鉴权失败，422 参数错误，429 限流，502/504 上游失败或超时。']])),
+ config:['GET','/v1/exhibit/config','读取开机播报、区域讲解、标准问答、知识库及模型配置。先发送此请求，其他示例将自动填入返回的首个知识库和对应模型 ID。','entries 按播放顺序返回；audio_url 可为空。models.LLM.system_prompt 用于自有服务编排。'],
+ retrieve:['POST','/v1/retrieve','检索证据片段。默认混合召回并重排。','kb_ids 为 1–10 个知识库 ID；query 为问题。按 hits 数组顺序展示 context、filename、page，reranked_by 标识实际重排模型。'],
+ chat:['POST','/v1/chat','由后端完成检索和回答，可直接替代单独检索。','llm_model_id 取 models.LLM.id。响应含 answer、citations 和 citations_valid；命中标准问答时 hits 可以为空。'],
+ tts:['POST','/v1/tts','将讲解词合成为 MP3，成功后可直接试听。','model_id 取 models.TTS.id；text 为 1–4000 字符。音色使用已保存的模型参数。'],
+ asr:['POST','/v1/asr','上传一段录音，查看返回的 text。','以 multipart/form-data 发送 model_id 与 file。下方 JSON 提供表单的 model_id；文件在其下选择。'],
+ detail:['GET','/v1/exhibit/entries/{id}','读取开机播报、区域讲解或班前会微宣讲的具体内容。','先从 config.entries 按 kind 选 startup、area 或 briefing。team 是所属班组，content 是讲解词。audio_status 为 pending 时稍后查询，ready 时用相同 read Key 下载 audio_url 对应的 WAV；failed 时请管理员检查。'],
+ audio:['GET','/v1/exhibit/{id}/audio','下载讲解条目的预录音并试听。','从配置中选择 audio_url 非空的条目，复制其 id。没有预录音时返回 404。']
+};
+let catalog=[],config={},objectUrl='',controller,revision=0;
+for(const [k,v] of Object.entries(ops))$('op').add(new Option(v[0]+' '+v[1],k));
+function clearResponse(){
+ $('audio').pause();$('audio').removeAttribute('src');$('audio').load();$('audio').hidden=true;
+ if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl=''}
+ $('out').textContent='';$('status').textContent='等待请求';
+}
+function render(){
+ revision++;controller?.abort();$('run').disabled=false;clearResponse();
+ const k=$('op').value,[method,path,desc,fields]=ops[k],models=config.models||{};
+ const search={kb_ids:[config.knowledge_bases?.[0]?.id||'填写知识库 ID'],query:'焊接现场旁边新增纸箱，还能继续作业吗？',top_k:3};
+ const proxy=['LLM','EMBEDDING','RERANK','TTS','ASR'].includes(k)||k==='voices';
+ $('modelRow').hidden=!proxy;
+ const choices=catalog.filter(m=>m.kind===(k==='voices'?'TTS':k));
+ $('modelList').replaceChildren(...choices.map(m=>new Option(m.name,m.id)));
+ $('mid').value=choices[0]?.id||models[k==='voices'?'TTS':k]?.id||'';
+ const bodies={LLM:{messages:[{role:'user',content:'用一句话欢迎来访者'}]},EMBEDDING:{input:['安全帽']},RERANK:{query:'头部防护',documents:['佩戴安全帽','车辆限速'],top_n:1},TTS:{input:'欢迎来到安全体验中心。',response_format:'mp3'},ASR:{},retrieve:search,chat:{llm_model_id:models.LLM?.id||'填写 LLM ID',retrieval:search},tts:{model_id:models.TTS?.id||'填写 TTS ID',text:'欢迎来到安全体验中心。'},asr:{model_id:models.ASR?.id||'填写 ASR ID'}};
+ $('path').textContent=method+' '+path;$('desc').textContent=desc;$('fields').textContent=fields;
+ $('payload').hidden=method==='GET';$('body').value=JSON.stringify(bodies[k]||{},null,2);
+ $('fileRow').hidden=k!=='asr'&&k!=='ASR';$('entryRow').hidden=k!=='audio'&&k!=='detail';$('entry').value=config.entries?.find(e=>e.audio_url)?.id||'';
+}
+$('op').onchange=render;$('key').oninput=()=>{catalog=[];config={};render()};render();
+$('run').onclick=async()=>{
+ const token=$('key').value.trim();clearResponse();if(!token){$('status').textContent='请先填写展厅访问 Key';return}
+ const k=$('op').value,[method,route]=ops[k],start=performance.now(),seq=++revision;
+ controller=new AbortController();$('run').disabled=true;$('status').textContent='请求中…';
+ try{
+  let path=route;const headers={Authorization:'Bearer '+token},options={method,headers,signal:controller.signal};
+  if(route.includes('{model_id}')){const id=$('mid').value.trim();if(!id)throw Error('请选择模型 ID');path=route.replace('{model_id}',encodeURIComponent(id))}
+  if(k==='audio'||k==='detail'){const id=$('entry').value.trim();if(!id)throw Error('请填写讲解条目 ID');path=route.replace('{id}',encodeURIComponent(id))}
+  if(method==='POST'){
+   const data=JSON.parse($('body').value);
+   if(k==='asr'||k==='ASR'){const f=$('file').files[0];if(!f)throw Error('请选择识别录音');const form=new FormData();form.append('file',f);for(const [key,value] of Object.entries(data))form.append(key,String(value));options.body=form}
+   else{headers['Content-Type']='application/json';options.body=JSON.stringify(data)}
+  }
+  const r=await fetch(path,options);const binary=r.ok&&(k==='audio'||k==='tts'||k==='TTS');
+  const data=binary?await r.blob():await r.text();if(seq!==revision)return;
+  $('status').textContent='HTTP '+r.status+' · '+Math.round(performance.now()-start)+' ms';
+  if(binary){objectUrl=URL.createObjectURL(data);$('audio').src=objectUrl;$('audio').hidden=false;$('out').textContent=data.type+' · '+data.size+' 字节'}
+  else{try{const parsed=JSON.parse(data);if(k==='catalog'&&r.ok)catalog=parsed;if(k==='config'&&r.ok)config=parsed;$('out').textContent=JSON.stringify(parsed,null,2)}catch{$('out').textContent=data}}
+ }catch(e){if(seq===revision)$('status').textContent=e.message}finally{if(seq===revision)$('run').disabled=false}
+};
+</script></html>
