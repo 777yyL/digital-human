@@ -248,3 +248,7 @@ docker save -o rag-images.tar rag-foundation:local pgvector/pgvector:0.8.7-pg17-
 由本服务生成答案时直接调用 `POST /v1/chat`（query），传 `{"llm_model_id":"<models.LLM.id>","retrieval":{"kb_ids":["<库 ID>"],"query":"访客的问题"}}`。该接口内部完成召回和问答，无需另外调用 retrieve。语音接口地址从 `endpoints` 获取，ASR 和 TTS 需要 invoke 权限。
 
 源码在 `console/src`。进入 `console` 执行 `npm ci` 和 `npm run dev` 即可开发，开发服务器将 API 请求代理到本机 8080。执行 `npm run build` 先检查 TypeScript，再由 Vite 打包，并生成 Docker 镜像使用的 `app/console.html`。更新前端源码后需重新运行该构建并打包 API 镜像。
+
+## A 版竖屏设计交付
+
+[交互原型](design-handoff/prototype.html) · [设计标注](design-handoff/spec.md) · [页面设计稿](design-handoff/screens/) · [切图](design-handoff/assets/)
